@@ -1,0 +1,101 @@
+# 三副本 + Toxiproxy 演示环境：cd deploy && docker compose up --build
+# UI: http://localhost:7101；Toxiproxy 管理端: http://localhost:8474
+# 副本间同步走 Toxiproxy 端口，可在 TCP 层注入断网/延迟/重复；
+# 也可以直接调 /admin/fault 做应用层注入，和本地三进程实验一致。
+
+services:
+  toxiproxy:
+    image: ghcr.io/shopify/toxiproxy:2.9.0
+    command: ["-host", "0.0.0.0", "-port", "8474", "-config", "/config/toxiproxy.json"]
+    volumes:
+      - ./toxiproxy.json:/config/toxiproxy.json:ro
+    ports:
+      - "8474:8474"
+    restart: unless-stopped
+
+  replica-a:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    command:
+      - python
+      - -m
+      - src.server
+      - --replica
+      - A
+      - --host
+      - 0.0.0.0
+      - --port
+      - "7000"
+      - --data-dir
+      - /data
+      - --peer
+      - B=http://toxiproxy:8102
+      - --peer
+      - C=http://toxiproxy:8103
+    volumes:
+      - ./data/a:/data
+    ports:
+      - "7101:7000"
+    depends_on:
+      toxiproxy:
+        condition: service_started
+    restart: unless-stopped
+
+  replica-b:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    command:
+      - python
+      - -m
+      - src.server
+      - --replica
+      - B
+      - --host
+      - 0.0.0.0
+      - --port
+      - "7000"
+      - --data-dir
+      - /data
+      - --peer
+      - A=http://toxiproxy:8201
+      - --peer
+      - C=http://toxiproxy:8203
+    volumes:
+      - ./data/b:/data
+    ports:
+      - "7102:7000"
+    depends_on:
+      toxiproxy:
+        condition: service_started
+    restart: unless-stopped
+
+  replica-c:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    command:
+      - python
+      - -m
+      - src.server
+      - --replica
+      - C
+      - --host
+      - 0.0.0.0
+      - --port
+      - "7000"
+      - --data-dir
+      - /data
+      - --peer
+      - A=http://toxiproxy:8301
+      - --peer
+      - B=http://toxiproxy:8302
+    volumes:
+      - ./data/c:/data
+    ports:
+      - "7103:7000"
+    depends_on:
+      toxiproxy:
+        condition: service_started
+    restart: unless-stopped

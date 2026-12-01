@@ -1,0 +1,355 @@
+{
+  "generated_at": "2026-11-29T17:52:56.040602+00:00",
+  "duration_sec": 39.97,
+  "environment": {
+    "python": "3.12.4",
+    "platform": "Windows-11-10.0.26100-SP0"
+  },
+  "results": [
+    {
+      "key": "t1",
+      "title": "一个副本突然宕机",
+      "prediction": "C 被 kill -9 后，A/B 仍可读写；C 重启后从 WAL 恢复并补齐宕机期间的新 op，不丢数据。",
+      "injection": "对副本 C 执行强制终止（等价 kill -9），期间在 A/B 各写一件商品，随后重启 C。",
+      "expected": "A/B 写入成功；C 重启后三副本收敛，包含全部商品。",
+      "actual": [
+        "C 被强制杀掉后 is_running=False",
+        "B 写 milk 状态=201，A 写 bread 状态=201",
+        "C 宕机期间 A/B：A=apple×2, bread×1, milk×1；B=apple×2, bread×1, milk×1",
+        "C 重启后 WAL 行数=3",
+        "最终 A=apple×2, bread×1, milk×1",
+        "最终 B=apple×2, bread×1, milk×1",
+        "最终 C=apple×2, bread×1, milk×1"
+      ],
+      "checks": [
+        {
+          "label": "C 已停止",
+          "ok": true
+        },
+        {
+          "label": "A/B 写入均返回 2xx",
+          "ok": true
+        },
+        {
+          "label": "A/B 在 C 宕机期间收敛",
+          "ok": true
+        },
+        {
+          "label": "重启后三副本完全一致",
+          "ok": true
+        },
+        {
+          "label": "C 包含全部商品",
+          "ok": true
+        }
+      ],
+      "passed": true,
+      "duration": 4.12
+    },
+    {
+      "key": "t2",
+      "title": "网络双向分区 + 消息被重复发送三次",
+      "prediction": "分区期间两端各自可写；恢复后重复投递同一批 op，op_id 去重使结果与只发送一次相同。",
+      "injection": "将 {A} 与 {B,C} 分成两个网络分区，A 写 apple、B 写 milk；恢复前把 A/B 的 /sync 响应设为重复 3 份。",
+      "expected": "三副本最终都有 base/apple/milk；op 总数仍为 3；接收端出现重复丢弃计数。",
+      "actual": [
+        "分区时 A=apple×2, base×1；B=base×1, milk×1",
+        "写入状态：A add apple=201，B add milk=201",
+        "恢复后 A=apple×2, base×1, milk×1",
+        "恢复后 B=apple×2, base×1, milk×1",
+        "恢复后 C=apple×2, base×1, milk×1",
+        "每副本 op 数={'A': 3, 'B': 3, 'C': 3}",
+        "重复丢弃计数增量={'A': 2, 'B': 2, 'C': 2}"
+      ],
+      "checks": [
+        {
+          "label": "分区期间 A 看不到 milk",
+          "ok": true
+        },
+        {
+          "label": "分区期间 B 看不到 apple",
+          "ok": true
+        },
+        {
+          "label": "A/B 写入均返回 2xx",
+          "ok": true
+        },
+        {
+          "label": "恢复后三副本一致",
+          "ok": true
+        },
+        {
+          "label": "最终商品集合正确",
+          "ok": true
+        },
+        {
+          "label": "没有重复写入 op log（每副本 3 条）",
+          "ok": true
+        },
+        {
+          "label": "重复投递被去重",
+          "ok": true
+        }
+      ],
+      "passed": true,
+      "duration": 2.6
+    },
+    {
+      "key": "t3",
+      "title": "消息延迟 10 秒后乱序到达",
+      "prediction": "C 在延迟窗口内读到旧值；op 乱序应用后，CRDT 的交换律保证最终结果与顺序无关。",
+      "injection": "让 C 对 A 的 op 延迟 13s、对 B 的 op 延迟 10s，并叠加 0–1.2s 抖动；期间在 A/B 各写 3 件商品。",
+      "expected": "2 秒时 C 仍是旧状态；约 15 秒后 C 与 A/B 完全收敛；C 的 apply_order 与序号顺序不同。",
+      "actual": [
+        "t+2s 时 C=base×1（应只有 base）",
+        "t+17s 时 C=a0×1, a1×2, a2×3, b0×1, b1×2, b2×3, base×1",
+        "C 实际应用顺序=['B:2', 'B:3', 'B:1', 'A:4', 'A:3', 'A:2']",
+        "按序号排序=['A:2', 'A:3', 'A:4', 'B:1', 'B:2', 'B:3']",
+        "是否乱序=True",
+        "最终 A=a0×1, a1×2, a2×3, b0×1, b1×2, b2×3, base×1"
+      ],
+      "checks": [
+        {
+          "label": "延迟窗口内 C 仍是旧状态",
+          "ok": true
+        },
+        {
+          "label": "最终三副本一致",
+          "ok": true
+        },
+        {
+          "label": "C 最终包含全部 7 件商品",
+          "ok": true
+        },
+        {
+          "label": "C 的 op 应用顺序被打乱",
+          "ok": true
+        },
+        {
+          "label": "A/B 在延迟期间已完成同步",
+          "ok": true
+        }
+      ],
+      "passed": true,
+      "duration": 18.22
+    },
+    {
+      "key": "t4",
+      "title": "节点重启后丢失内存状态",
+      "prediction": "内存状态丢失不会丢数据：WAL 在则重放恢复；连 WAL 也删掉则从对端按 VV 拉全量 op 恢复。",
+      "injection": "先重启 C（保留 WAL），观察状态恢复；再删除 C 的 wal.jsonl，以 --no-sync 启动（先为空），随后开启同步并拉取。",
+      "expected": "第一次重启后 C 立即恢复；清空 WAL 后 C 初始为空，开启同步后恢复全部数据。",
+      "actual": [
+        "保留 WAL 重启后 C=apple×2, milk×1",
+        "删除 WAL + --no-sync 启动后 C=(空)",
+        "开启同步并拉取后 C=apple×2, milk×1",
+        "恢复后 C 的 WAL 行数=2"
+      ],
+      "checks": [
+        {
+          "label": "保留 WAL 重启后 C 立即恢复",
+          "ok": true
+        },
+        {
+          "label": "WAL 清空后 C 初始为空",
+          "ok": true
+        },
+        {
+          "label": "开启同步后 C 恢复全部数据",
+          "ok": true
+        },
+        {
+          "label": "三副本最终一致",
+          "ok": true
+        }
+      ],
+      "passed": true,
+      "duration": 2.47
+    },
+    {
+      "key": "t5",
+      "title": "新节点在数据迁移到一半时宕机",
+      "prediction": "迁移按批次拉取并逐条落 WAL；中途宕机后重启，从已持久化的 VV 继续拉剩余部分，不出现半状态。",
+      "injection": "新节点 D 以 pull_limit=1、sync_interval=0.6 加入，迁移 12 条 op；当 D 处于部分迁移状态时强制杀掉并重启。",
+      "expected": "D 被杀时 op 数在 1..11 之间；重启后补齐到 12，四副本状态一致。",
+      "actual": [
+        "总 op 数=12",
+        "D 被杀时 op 数=3，可见商品数=3",
+        "D 重启后 op 数=12，商品=extra0×1, extra1×2, extra2×3, extra3×4, extra4×5, extra5×6, item0×1, item1×2, item2×3, item3×4, item4×5, item5×6",
+        "A 商品=extra0×1, extra1×2, extra2×3, extra3×4, extra4×5, extra5×6, item0×1, item1×2, item2×3, item3×4, item4×5, item5×6"
+      ],
+      "checks": [
+        {
+          "label": "D 在部分迁移状态被观测到",
+          "ok": true
+        },
+        {
+          "label": "D 重启后 op 数补齐",
+          "ok": true
+        },
+        {
+          "label": "D 与 A 商品完全一致",
+          "ok": true
+        },
+        {
+          "label": "四副本深度收敛",
+          "ok": true
+        }
+      ],
+      "passed": true,
+      "duration": 5.37
+    },
+    {
+      "key": "t6",
+      "title": "某个 key 占据 50% 的请求（热点）",
+      "prediction": "读本地、写本地 WAL 不分片，热点 key 的 50% 写请求仍全部成功；瓶颈是单副本锁与 fsync，而不是跨节点协调。",
+      "injection": "在副本 A 上并发发送 240 个 PATCH，其中 120 个落在 hot（50%），另 120 个分散到 4 个 SKU；12 并发。",
+      "expected": "240 个请求全部 2xx；三副本最终对 hot 的数量一致；给出吞吐与 p50/p95。",
+      "actual": [
+        "写请求：240（hot=120 / other=120），12 并发，墙钟=0.83s，吞吐=290.5 req/s",
+        "成功数=240/240",
+        "全部写 p50=18.69ms  p95=48.71ms  mean=30.13ms",
+        "hot 写 p50=18.69ms  p95=48.71ms  mean=30.39ms",
+        "本地读 p50=15.62ms  p95=16.49ms",
+        "最终 hot 数量={'A': 4, 'B': 4, 'C': 4}，qty_ts={'lamport': 245, 'replica': 'A'}"
+      ],
+      "checks": [
+        {
+          "label": "240 个写请求全部成功",
+          "ok": true
+        },
+        {
+          "label": "hot 占 50% 写请求",
+          "ok": true
+        },
+        {
+          "label": "三副本 hot 数量一致",
+          "ok": true
+        },
+        {
+          "label": "深度收敛",
+          "ok": true
+        }
+      ],
+      "passed": true,
+      "duration": 3.04
+    },
+    {
+      "key": "t7",
+      "title": "两个客户端同时执行 CAS",
+      "prediction": "本场景不提供跨副本强 CAS：两端同时 PATCH 都会成功，最终由 LWW 的 (lamport, replica) 收敛到同一值。",
+      "injection": "隔离 A/B 后，用屏障让两端同时 PATCH milk：A 设 qty=5，B 设 qty=9；随后恢复同步。",
+      "expected": "两个请求都返回 2xx（不是 409）；三副本最终 qty 相同，等于 (lamport, replica) 最大的那次写。",
+      "actual": [
+        "A PATCH status=200 op=A:2 lamport=2 qty=5",
+        "B PATCH status=200 op=B:1 lamport=2 qty=9",
+        "LWW 赢家=(lamport=2, replica=B) qty=9",
+        "最终三副本 qty={'A': 9, 'B': 9, 'C': 9}，qty_ts={'lamport': 2, 'replica': 'B'}",
+        "milk 并发冲突记录数=2",
+        "没有返回 409：本服务不提供跨副本强 CAS，两个写都成功。"
+      ],
+      "checks": [
+        {
+          "label": "两个并发写都返回 2xx",
+          "ok": true
+        },
+        {
+          "label": "三副本最终数量一致",
+          "ok": true
+        },
+        {
+          "label": "最终值等于 LWW 赢家",
+          "ok": true
+        },
+        {
+          "label": "检测到并发冲突（非因果覆盖）",
+          "ok": true
+        }
+      ],
+      "passed": true,
+      "duration": 1.4
+    },
+    {
+      "key": "t8",
+      "title": "系统时间突然倒退一分钟",
+      "prediction": "物理时钟只用于展示；因果由 Lamport + VV 决定，时钟倒退不会改变合并结果。",
+      "injection": "把 B 的时钟偏移设为 -60s；A 先改 qty=2 并同步到 B，随后 B 改 qty=3。",
+      "expected": "B 的 wall_time 比 A 早约 60s，但 B 的 Lamport 更大，最终三副本 qty=3。",
+      "actual": [
+        "A wall_time=2026-11-29T17:52:54.140Z lamport=2",
+        "B wall_time=2026-11-29T17:51:54.447Z lamport=3",
+        "B wall_time 比 A 早 59.69s",
+        "server_time 偏差=60.00s",
+        "最终 qty={'A': 3, 'B': 3, 'C': 3}，qty_ts={'lamport': 3, 'replica': 'B'}"
+      ],
+      "checks": [
+        {
+          "label": "B 的展示时钟倒退约 60s",
+          "ok": true
+        },
+        {
+          "label": "B 的 wall_time 早于 A",
+          "ok": true
+        },
+        {
+          "label": "B 的 Lamport 更大并获胜",
+          "ok": true
+        },
+        {
+          "label": "三副本最终 qty=3",
+          "ok": true
+        }
+      ],
+      "passed": true,
+      "duration": 1.63
+    },
+    {
+      "key": "t9",
+      "title": "磁盘写成功，但响应在途中丢失",
+      "prediction": "op 已落 WAL 并应用；客户端用同一 opId 重试命中幂等表，返回 duplicate，不重复加购。",
+      "injection": "A 设置 drop_responses=1；第一次 POST 会被断开连接，随后用同一 opId 重试。另做无 opId 的对照组。",
+      "expected": "第一次连接异常；重试 200/duplicate=true；tea 只有 1 个 tag，op 数不增加；无 opId 重试则产生第二个 tag。",
+      "actual": [
+        "第一次 tea 请求 status=0（连接被断开）",
+        "A 上 tea 已存在，tags=1，op_count 1->2",
+        "同 opId 重试 status=200 duplicate=True，op_count=2",
+        "无 opId 对照：第一次 status=0，重试 status=201 duplicate=False",
+        "coffee tags=2，op_count 2->4",
+        "最终 A=base×1, coffee×1, tea×1",
+        "最终 C=base×1, coffee×1, tea×1"
+      ],
+      "checks": [
+        {
+          "label": "第一次请求连接异常",
+          "ok": true
+        },
+        {
+          "label": "tea 实际已落盘",
+          "ok": true
+        },
+        {
+          "label": "重试返回 duplicate",
+          "ok": true
+        },
+        {
+          "label": "tea 只应用一次",
+          "ok": true
+        },
+        {
+          "label": "对照组第一次请求连接异常",
+          "ok": true
+        },
+        {
+          "label": "无 opId 重试产生了重复 add tag",
+          "ok": true
+        },
+        {
+          "label": "三副本最终一致",
+          "ok": true
+        }
+      ],
+      "passed": true,
+      "duration": 1.11
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+[
+  {
+    "name": "a2b",
+    "listen": "0.0.0.0:8102",
+    "upstream": "replica-b:7000",
+    "enabled": true
+  },
+  {
+    "name": "a2c",
+    "listen": "0.0.0.0:8103",
+    "upstream": "replica-c:7000",
+    "enabled": true
+  },
+  {
+    "name": "b2a",
+    "listen": "0.0.0.0:8201",
+    "upstream": "replica-a:7000",
+    "enabled": true
+  },
+  {
+    "name": "b2c",
+    "listen": "0.0.0.0:8203",
+    "upstream": "replica-c:7000",
+    "enabled": true
+  },
+  {
+    "name": "c2a",
+    "listen": "0.0.0.0:8301",
+    "upstream": "replica-a:7000",
+    "enabled": true
+  },
+  {
+    "name": "c2b",
+    "listen": "0.0.0.0:8302",
+    "upstream": "replica-b:7000",
+    "enabled": true
+  }
+]

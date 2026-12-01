@@ -1,0 +1,585 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CartCRDT 测试面板</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --panel: #ffffff;
+    --panel-2: #f6f7f9;
+    --line: #e3e6eb;
+    --text: #1f2329;
+    --muted: #59616d;
+    --faint: #87909e;
+    --mint: #12855a;
+    --blue: #2258c4;
+    --amber: #a15c00;
+    --red: #c8323c;
+    --violet: #6b46a8;
+    --radius: 10px;
+    --mono: "Cascadia Code", "JetBrains Mono", Consolas, "Courier New", monospace;
+    --sans: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body { font-family: var(--sans); background: var(--bg); color: var(--text); min-height: 100vh; }
+  a { color: var(--blue); text-decoration: none; }
+  .wrap { max-width: 1240px; margin: 0 auto; padding: 20px 20px 40px; }
+  h1 { font-size: 18px; margin: 0 0 16px; font-weight: 600; }
+  .mono { font-family: var(--mono); }
+  .muted { color: var(--muted); }
+  .tiny { font-size: 12px; }
+
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+  .clients { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .client { overflow: hidden; display: flex; flex-direction: column; }
+  .client-head {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 12px 16px; border-bottom: 1px solid var(--line);
+  }
+  .device h3 { margin: 0; font-size: 15px; }
+  .device .sub { font-size: 11.5px; color: var(--muted); }
+  .conn { display: flex; align-items: center; gap: 8px; }
+  select, input {
+    font-family: var(--sans); color: var(--text); background: #fff;
+    border: 1px solid var(--line); border-radius: 7px;
+    padding: 7px 9px; font-size: 12.5px; outline: none;
+  }
+  select:focus, input:focus { border-color: var(--blue); }
+  select { padding-right: 24px; }
+  .online { display: inline-flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--muted); }
+  .online .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
+  .online.ok .dot { background: var(--mint); }
+  .online.bad .dot { background: var(--red); }
+  .online.bad { color: var(--red); }
+
+  .meta-bar {
+    display: flex; gap: 14px; flex-wrap: wrap;
+    padding: 8px 16px; border-bottom: 1px solid var(--line);
+    background: var(--panel-2); font-size: 11.5px; color: var(--muted);
+  }
+  .meta-bar b { color: var(--text); font-weight: 600; }
+  .meta-bar .vv { color: var(--blue); font-family: var(--mono); }
+
+  .cart-body { padding: 6px 10px 10px; flex: 1; }
+  table.cart { width: 100%; border-collapse: collapse; }
+  table.cart th { text-align: left; font-size: 10.5px; color: var(--faint); font-weight: 600; padding: 10px 9px 7px; }
+  table.cart th.num, table.cart td.num { text-align: right; }
+  table.cart td { padding: 9px; border-top: 1px solid var(--line); font-size: 13px; }
+  .sku { display: flex; align-items: center; gap: 8px; }
+  .sku-dot { width: 7px; height: 7px; border-radius: 2px; flex: none; background: var(--mint); }
+  .sku small { display: block; color: var(--faint); font-size: 10.5px; margin-top: 2px; }
+  .qty-box { display: inline-flex; align-items: center; gap: 2px; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+  .qty-box button {
+    background: var(--panel-2); color: var(--muted); border: 0; width: 25px; height: 26px;
+    cursor: pointer; font-size: 14px; line-height: 1;
+  }
+  .qty-box button:hover { background: var(--line); color: var(--text); }
+  .qty-box span { min-width: 30px; text-align: center; font-family: var(--mono); font-size: 12.5px; }
+  .del {
+    background: transparent; border: 1px solid transparent; color: var(--faint);
+    width: 28px; height: 26px; border-radius: 6px; cursor: pointer; font-size: 12px;
+  }
+  .del:hover { color: var(--red); border-color: var(--line); background: #fff5f5; }
+  .empty { text-align: center; color: var(--faint); font-size: 12.5px; padding: 26px 10px; }
+  .empty .mono { display: block; margin-top: 5px; font-size: 11px; }
+
+  .add-row {
+    display: grid; grid-template-columns: 1fr 64px auto; gap: 8px;
+    padding: 12px 16px 14px; border-top: 1px solid var(--line); background: var(--panel-2);
+  }
+  .add-row input[type=number] { text-align: center; }
+  .btn {
+    border: 1px solid var(--line); background: #fff; color: var(--text);
+    border-radius: 7px; padding: 8px 14px; font-size: 12.5px; cursor: pointer; font-family: var(--sans);
+  }
+  .btn:hover { border-color: var(--blue); }
+  .btn:active { transform: translateY(1px); }
+  .btn.primary { background: var(--mint); border-color: var(--mint); color: #fff; font-weight: 600; }
+  .btn.primary:hover { filter: brightness(.94); }
+  .btn.warn { border-color: #e6c89a; background: #fff8ed; color: var(--amber); }
+  .btn.warn:hover { background: #fff2dd; }
+  .btn.ghost { background: transparent; }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+
+  .lower { display: grid; grid-template-columns: 1.05fr .95fr; gap: 16px; margin-top: 16px; }
+  .panel-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px 0; }
+  .panel-head h3 { margin: 0; font-size: 14.5px; }
+  .panel-head .hint { font-size: 11.5px; color: var(--faint); }
+  .fault-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding: 12px 16px 14px; }
+  .fault-grid .btn { text-align: left; padding: 10px 11px; line-height: 1.4; }
+  .fault-grid .btn small { display: block; color: var(--faint); font-size: 10.5px; margin-top: 3px; font-weight: 400; }
+  .fault-status {
+    margin: 0 16px 14px; padding: 9px 11px; border-radius: 7px;
+    background: var(--panel-2); border: 1px solid var(--line); color: var(--muted);
+    font-size: 11.5px; line-height: 1.6; min-height: 38px;
+  }
+  .fault-status code { color: var(--blue); font-family: var(--mono); font-size: 10.5px; }
+
+  .conflict-list { padding: 10px 16px 14px; display: grid; gap: 8px; max-height: 360px; overflow: auto; }
+  .conflict { border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 10px 11px; }
+  .conflict .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .conflict .sku-name { font-weight: 600; font-size: 12.5px; }
+  .badge { font-size: 10px; padding: 3px 7px; border-radius: 999px; background: #f3edfb; border: 1px solid #dcc9f2; color: var(--violet); }
+  .conflict p { margin: 6px 0 0; font-size: 11.5px; line-height: 1.6; color: var(--muted); }
+  .conflict .ids { margin-top: 5px; font-family: var(--mono); font-size: 10px; color: var(--faint); }
+  .empty-conflict { padding: 24px 10px; text-align: center; color: var(--faint); font-size: 12px; }
+
+  .settings { margin-top: 16px; padding: 14px 16px; }
+  .settings-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  .settings-head h3 { margin: 0; font-size: 14px; }
+  .url-row { display: grid; grid-template-columns: 90px 1fr; gap: 8px; align-items: center; margin-bottom: 7px; }
+  .url-row label { font-size: 11.5px; color: var(--muted); }
+  .url-row input { width: 100%; font-family: var(--mono); font-size: 11.5px; }
+  .settings-actions { display: flex; gap: 8px; margin-top: 9px; align-items: center; flex-wrap: wrap; }
+
+  #toast {
+    position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 12px);
+    background: #fff; color: var(--text); border: 1px solid var(--line);
+    padding: 9px 14px; border-radius: 7px; font-size: 12.5px;
+    opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; z-index: 50; max-width: 90vw;
+  }
+  #toast.show { opacity: 1; transform: translate(-50%, 0); }
+  #toast.bad { border-color: #f0c2c6; background: #fff5f5; color: var(--red); }
+
+  @media (max-width: 940px) {
+    .clients, .lower { grid-template-columns: 1fr; }
+    .fault-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <h1>CartCRDT 测试面板</h1>
+
+  <section class="clients">
+    <!-- 手机 -->
+    <article class="card client" id="client-phone">
+      <div class="client-head">
+        <div class="device">
+          <div><h3>手机端</h3><div class="sub">模拟客户端 · 就近写本地副本</div></div>
+        </div>
+        <div class="conn">
+          <span class="online" id="online-phone"><span class="dot"></span><span>连接中</span></span>
+          <select id="select-phone" aria-label="手机连接的副本"><option>A · 副本 A</option><option>B · 副本 B</option><option>C · 副本 C</option></select>
+        </div>
+      </div>
+      <div class="meta-bar">
+        <span>VV <b class="vv" id="vv-phone">—</b></span>
+        <span>Lamport <b id="lamport-phone">—</b></span>
+        <span>Ops <b id="ops-phone">—</b></span>
+        <span id="fault-phone"></span>
+      </div>
+      <div class="cart-body">
+        <table class="cart">
+          <thead><tr><th>商品</th><th class="num">数量</th><th style="width:36px"></th></tr></thead>
+          <tbody id="cart-phone"><tr><td colspan="3" class="empty">正在读取本地购物车…</td></tr></tbody>
+        </table>
+      </div>
+      <form class="add-row" id="form-phone">
+        <input id="sku-phone" list="sku-options" placeholder="输入 SKU，例如 apple" autocomplete="off" required>
+        <input id="qty-phone" type="number" min="1" max="999" value="1" aria-label="数量">
+        <button class="btn primary" type="submit">加入购物车</button>
+      </form>
+    </article>
+
+    <!-- 电脑 -->
+    <article class="card client" id="client-pc">
+      <div class="client-head">
+        <div class="device">
+          <div><h3>电脑端</h3><div class="sub">同一用户的另一个会话</div></div>
+        </div>
+        <div class="conn">
+          <span class="online" id="online-pc"><span class="dot"></span><span>连接中</span></span>
+          <select id="select-pc" aria-label="电脑连接的副本"><option>A · 副本 A</option><option selected>B · 副本 B</option><option>C · 副本 C</option></select>
+        </div>
+      </div>
+      <div class="meta-bar">
+        <span>VV <b class="vv" id="vv-pc">—</b></span>
+        <span>Lamport <b id="lamport-pc">—</b></span>
+        <span>Ops <b id="ops-pc">—</b></span>
+        <span id="fault-pc"></span>
+      </div>
+      <div class="cart-body">
+        <table class="cart">
+          <thead><tr><th>商品</th><th class="num">数量</th><th style="width:36px"></th></tr></thead>
+          <tbody id="cart-pc"><tr><td colspan="3" class="empty">正在读取本地购物车…</td></tr></tbody>
+        </table>
+      </div>
+      <form class="add-row" id="form-pc">
+        <input id="sku-pc" list="sku-options" placeholder="输入 SKU，例如 milk" autocomplete="off" required>
+        <input id="qty-pc" type="number" min="1" max="999" value="1" aria-label="数量">
+        <button class="btn primary" type="submit">加入购物车</button>
+      </form>
+    </article>
+  </section>
+
+  <datalist id="sku-options">
+    <option value="apple"></option><option value="milk"></option><option value="bread"></option><option value="coffee"></option><option value="tea"></option>
+  </datalist>
+
+  <section class="lower">
+    <article class="card">
+      <div class="panel-head"><h3>故障注入控制面</h3><span class="hint">通过副本 /admin/fault 生效</span></div>
+      <div class="fault-grid">
+        <button class="btn warn" onclick="partitionAB()">两端断网（A/B 隔离）<small>手机与电脑都连不上集群，仍可本地写</small></button>
+        <button class="btn" onclick="healAll()">恢复网络<small>清空所有副本的故障配置</small></button>
+        <button class="btn" onclick="delayC()">C 延迟 10 秒<small>base 10s + 0–3s 抖动，制造乱序</small></button>
+        <button class="btn" onclick="duplicateAB()">重复发送 ×3<small>A/B 的 /sync 响应重复三份</small></button>
+        <button class="btn ghost" onclick="dropResponseA()">下一次写响应丢失<small>A 落盘成功但不回包，配合重试</small></button>
+        <button class="btn ghost" onclick="clockRollbackB()">B 时钟倒退 60 秒<small>仅展示字段变化，不影响因果</small></button>
+      </div>
+      <div class="fault-status" id="fault-status">当前无故障。点击上方按钮，观察两个面板的 VV 与商品如何变化。</div>
+    </article>
+
+    <article class="card">
+      <div class="panel-head"><h3>并发冲突日志</h3><span class="hint">VV 不可比 → 进入 CRDT 合并</span></div>
+      <div class="conflict-list" id="conflicts">
+        <div class="empty-conflict">还没有检测到并发写。试着先隔离 A/B，再让两端同时修改同一 SKU。</div>
+      </div>
+    </article>
+  </section>
+
+  <section class="card settings">
+    <div class="settings-head">
+      <h3>副本地址</h3>
+      <span class="tiny muted">本地默认 7101–7103；Docker 映射相同端口</span>
+    </div>
+    <div class="url-row"><label for="url-A">副本 A</label><input id="url-A" class="mono" value="http://localhost:7101"></div>
+    <div class="url-row"><label for="url-B">副本 B</label><input id="url-B" class="mono" value="http://localhost:7102"></div>
+    <div class="url-row"><label for="url-C">副本 C</label><input id="url-C" class="mono" value="http://localhost:7103"></div>
+    <div class="settings-actions">
+      <button class="btn primary" onclick="saveUrls()">保存并重连</button>
+      <button class="btn ghost" onclick="window.location.reload()">刷新页面</button>
+      <span class="tiny muted" id="url-note">修改后两个客户端会使用新地址。</span>
+    </div>
+  </section>
+
+</div>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script>
+const DEFAULT_URLS = { A: 'http://localhost:7101', B: 'http://localhost:7102', C: 'http://localhost:7103' };
+const STORAGE_KEY = 'cartcrdt.urls.v1';
+
+function loadUrls() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_URLS };
+    const parsed = JSON.parse(raw);
+    return { ...DEFAULT_URLS, ...parsed };
+  } catch (_) { return { ...DEFAULT_URLS }; }
+}
+let URLS = loadUrls();
+
+const state = {
+  phone: { replica: 'A' },
+  pc: { replica: 'B' },
+  lastConflictKeys: new Set(),
+  timer: null,
+  busy: false
+};
+
+function el(id) { return document.getElementById(id); }
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, ch => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[ch]));
+}
+function shortVV(vv) {
+  const keys = Object.keys(vv || {}).sort();
+  if (!keys.length) return '—';
+  return keys.map(k => `${k}:${vv[k]}`).join('  ');
+}
+function toast(message, bad) {
+  const node = el('toast');
+  node.textContent = message;
+  node.className = bad ? 'show bad' : 'show';
+  clearTimeout(node._timer);
+  node._timer = setTimeout(() => { node.className = ''; }, 2800);
+}
+function newOpId() {
+  if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+  return 'op-' + Date.now() + '-' + Math.random().toString(16).slice(2);
+}
+
+async function request(replica, path, options = {}) {
+  const base = URLS[replica];
+  if (!base) throw new Error('未配置副本地址：' + replica);
+  const init = { ...options, headers: { ...(options.headers || {}) } };
+  if (options.body && typeof options.body !== 'string') {
+    init.body = JSON.stringify(options.body);
+    init.headers['Content-Type'] = 'application/json';
+  }
+  const response = await fetch(base.replace(/\/$/, '') + path, init);
+  let payload = null;
+  try { payload = await response.json(); } catch (_) {}
+  if (!response.ok) {
+    throw new Error((payload && payload.error) || `HTTP ${response.status}`);
+  }
+  return payload;
+}
+
+async function requestWithRetry(replica, path, options = {}) {
+  try {
+    return await request(replica, path, options);
+  } catch (err) {
+    const opId = options && options.body && options.body.opId;
+    if (!opId) throw err;
+    toast('响应丢失，使用同一 opId 重试…');
+    const retry = await request(replica, path, options);
+    if (retry && retry.duplicate) toast('幂等重试成功：duplicate=true，没有重复加购');
+    return retry;
+  }
+}
+
+function replicaFor(role) { return state[role].replica; }
+
+async function refreshRole(role) {
+  const replica = replicaFor(role);
+  const online = el('online-' + role);
+  const tbody = el('cart-' + role);
+  try {
+    const cart = await request(replica, '/cart');
+    online.className = 'online ok';
+    online.querySelector('span:last-child').textContent = `${replica} 在线`;
+    el('vv-' + role).textContent = shortVV(cart.vv);
+    el('lamport-' + role).textContent = cart.lamport;
+    el('ops-' + role).textContent = cart.op_count;
+    const faults = cart.faults || {};
+    const faultParts = [];
+    if (faults.isolated) faultParts.push('已隔离');
+    if ((faults.partition_peers || []).length) faultParts.push('分区→' + faults.partition_peers.join(','));
+    if ((faults.sync_delay_ms || 0) > 0) faultParts.push('延迟' + faults.sync_delay_ms + 'ms');
+    if ((faults.duplicate_factor || 1) > 1) faultParts.push('重复×' + faults.duplicate_factor);
+    el('fault-' + role).innerHTML = faultParts.length
+      ? '<span style="color:#a15c00">' + escapeHtml(faultParts.join(' · ')) + '</span>'
+      : '';
+    renderCart(tbody, role, cart.items || []);
+    el('form-' + role).querySelector('button[type=submit]').disabled = false;
+  } catch (err) {
+    online.className = 'online bad';
+    online.querySelector('span:last-child').textContent = `${replica} 离线`;
+    el('vv-' + role).textContent = '—';
+    el('lamport-' + role).textContent = '—';
+    el('ops-' + role).textContent = '—';
+    tbody.innerHTML = `<tr><td colspan="3" class="empty">连不上副本 ${escapeHtml(replica)}<span class="mono">${escapeHtml(URLS[replica] || '')}</span></td></tr>`;
+    el('form-' + role).querySelector('button[type=submit]').disabled = true;
+  }
+}
+
+function renderCart(tbody, role, items) {
+  if (!items.length) {
+    tbody.innerHTML = '<tr><td colspan="3" class="empty">购物车为空<span class="mono">在下方输入 SKU，或到另一端加一件</span></td></tr>';
+    return;
+  }
+  tbody.innerHTML = items.map(item => {
+    const sku = escapeHtml(item.sku);
+    const tags = item.tags != null ? item.tags : 1;
+    const qty = item.qty;
+    return `<tr>
+      <td><div class="sku"><span class="sku-dot"></span><div>${sku}<small>${tags} 个存活 add tag</small></div></div></td>
+      <td class="num"><span class="qty-box">
+        <button title="减少" onclick="changeQty('${role}','${encodeURIComponent(item.sku)}',-1)">−</button>
+        <span>${qty}</span>
+        <button title="增加" onclick="changeQty('${role}','${encodeURIComponent(item.sku)}',1)">+</button>
+      </span></td>
+      <td><button class="del" title="删除" onclick="removeSku('${role}','${encodeURIComponent(item.sku)}')">✕</button></td>
+    </tr>`;
+  }).join('');
+}
+
+async function addSku(role, sku, qty) {
+  const replica = replicaFor(role);
+  try {
+    const payload = await requestWithRetry(replica, '/cart/items', {
+      method: 'POST',
+      body: { sku, qty, opId: newOpId() }
+    });
+    toast(`${role === 'phone' ? '手机' : '电脑'}：已写入副本 ${replica}（${payload.duplicate ? '幂等重试' : 'WAL 已落盘'}）`);
+    await refreshRole(role);
+  } catch (err) {
+    toast(`写入失败：${err.message}`, true);
+  }
+}
+
+async function changeQty(role, encodedSku, delta) {
+  const sku = decodeURIComponent(encodedSku);
+  const replica = replicaFor(role);
+  try {
+    const cart = await request(replica, '/cart');
+    const item = (cart.items || []).find(entry => entry.sku === sku);
+    if (!item) throw new Error('商品已不存在，可能被另一端删除');
+    const nextQty = Math.max(0, item.qty + delta);
+    await requestWithRetry(replica, '/cart/items/' + encodeURIComponent(sku), {
+      method: 'PATCH',
+      body: { qty: nextQty, opId: newOpId() }
+    });
+    await refreshRole(role);
+  } catch (err) {
+    toast(`改数量失败：${err.message}`, true);
+  }
+}
+
+async function removeSku(role, encodedSku) {
+  const sku = decodeURIComponent(encodedSku);
+  const replica = replicaFor(role);
+  try {
+    const payload = await requestWithRetry(replica, '/cart/items/' + encodeURIComponent(sku), {
+      method: 'DELETE',
+      body: { opId: newOpId() }
+    });
+    toast(payload.removed ? `已观测删除 ${payload.removed} 个 tag` : '没有可删除的 tag（可能已被另一端删除）');
+    await refreshRole(role);
+  } catch (err) {
+    toast(`删除失败：${err.message}`, true);
+  }
+}
+
+async function refreshConflicts() {
+  const replicas = Array.from(new Set([replicaFor('phone'), replicaFor('pc')]));
+  const found = [];
+  for (const replica of replicas) {
+    try {
+      const payload = await request(replica, '/debug/state');
+      for (const conflict of (payload.conflicts || [])) {
+        const key = `${conflict.sku}|${(conflict.incoming || {}).op_id || ''}|${conflict.resolution}`;
+        if (state.lastConflictKeys.has(key)) continue;
+        state.lastConflictKeys.add(key);
+        found.push({ ...conflict, replica });
+      }
+    } catch (_) {}
+  }
+  if (!found.length) return;
+  const list = el('conflicts');
+  if (list.querySelector('.empty-conflict')) list.innerHTML = '';
+  found.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  for (const conflict of found.slice(0, 6)) {
+    const node = document.createElement('div');
+    node.className = 'conflict';
+    const incoming = conflict.incoming || {};
+    node.innerHTML = `
+      <div class="top"><span class="sku-name">${escapeHtml(conflict.sku)}</span><span class="badge">VV 并发 · ${escapeHtml(conflict.replica)}</span></div>
+      <p>${escapeHtml(conflict.resolution)}</p>
+      <div class="ids">${escapeHtml(incoming.op_id || '?')} (${escapeHtml(incoming.type || '?')}, L${escapeHtml(incoming.lamport ?? '?')}) · qty→${escapeHtml(conflict.qty_after ?? '?')}</div>`;
+    list.prepend(node);
+  }
+  while (list.children.length > 8) list.removeChild(list.lastChild);
+}
+
+function saveUrls() {
+  const next = {
+    A: el('url-A').value.trim().replace(/\/$/, ''),
+    B: el('url-B').value.trim().replace(/\/$/, ''),
+    C: el('url-C').value.trim().replace(/\/$/, '')
+  };
+  URLS = next;
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  toast('地址已保存，正在重连');
+  refreshAll();
+}
+
+function bindRole(role) {
+  el('select-' + role).addEventListener('change', event => {
+    state[role].replica = event.target.value.charAt(0);
+    refreshRole(role);
+    refreshConflicts();
+  });
+  el('form-' + role).addEventListener('submit', event => {
+    event.preventDefault();
+    const sku = el('sku-' + role).value.trim();
+    const qty = parseInt(el('qty-' + role).value, 10) || 1;
+    if (!sku) { toast('SKU 不能为空', true); return; }
+    addSku(role, sku, qty);
+    el('sku-' + role).value = '';
+    el('qty-' + role).value = '1';
+  });
+}
+
+async function admin(replica, payload) {
+  return request(replica, '/admin/fault', { method: 'POST', body: payload });
+}
+
+async function partitionAB() {
+  try {
+    // 只断 A↔B 会经由 C 绕过去，所以把 A、B 都隔离，模拟两端同时离线。
+    await admin('A', { isolated: true });
+    await admin('B', { isolated: true });
+    el('fault-status').innerHTML = 'A、B 都已与集群隔离：手机写 A、电脑写 B 都会成功，但两边暂时看不到对方，也看不到 C。<code>VV 各自增长，互不可比</code>';
+    toast('A、B 已断网');
+    refreshAll();
+  } catch (err) { toast('分区失败：' + err.message, true); }
+}
+
+async function healAll() {
+  try {
+    for (const replica of ['A', 'B', 'C']) {
+      await request(replica, '/admin/reset', { method: 'POST' });
+    }
+    el('fault-status').textContent = '所有故障已清除，anti-entropy 正在按 VV 补齐缺失的 op。';
+    toast('网络已恢复');
+    setTimeout(refreshAll, 700);
+  } catch (err) { toast('恢复失败：' + err.message, true); }
+}
+
+async function delayC() {
+  try {
+    await admin('C', { sync_delay_ms: 10000, jitter_ms: 3000 });
+    el('fault-status').innerHTML = '副本 C 收到的 op 将延迟 10 秒并叠加 0–3 秒抖动：<code>旧值会短暂可见，乱序应用后仍收敛</code>';
+    toast('C 已设置 10s 延迟 + 乱序');
+  } catch (err) { toast('设置失败：' + err.message, true); }
+}
+
+async function duplicateAB() {
+  try {
+    await admin('A', { duplicate_factor: 3 });
+    await admin('B', { duplicate_factor: 3 });
+    el('fault-status').innerHTML = 'A/B 的 /sync 响应会把每个 op 重复三份：<code>接收端按 op_id 去重，重复应用不改变结果</code>';
+    toast('A/B 已开启重复发送 ×3');
+  } catch (err) { toast('设置失败：' + err.message, true); }
+}
+
+async function dropResponseA() {
+  try {
+    await admin('A', { drop_responses: 1 });
+    el('fault-status').innerHTML = 'A 的下一个写请求会落盘成功但丢掉响应：<code>用同一 opId 重试 → duplicate=true，不重复加购</code>';
+    toast('A 已安排丢掉下一次写响应');
+  } catch (err) { toast('设置失败：' + err.message, true); }
+}
+
+async function clockRollbackB() {
+  try {
+    await admin('B', { clock_offset_sec: -60 });
+    el('fault-status').innerHTML = 'B 的物理时钟倒退 60 秒：<code>Lamport/VV 不受影响，只有 wall_time 展示异常</code>';
+    toast('B 时钟已倒退 60 秒');
+    setTimeout(refreshAll, 300);
+  } catch (err) { toast('设置失败：' + err.message, true); }
+}
+
+function refreshAll() {
+  refreshRole('phone');
+  refreshRole('pc');
+  refreshConflicts();
+}
+
+function boot() {
+  el('url-A').value = URLS.A;
+  el('url-B').value = URLS.B;
+  el('url-C').value = URLS.C;
+  bindRole('phone');
+  bindRole('pc');
+  refreshAll();
+  state.timer = setInterval(() => {
+    if (document.hidden) return;
+    refreshRole('phone');
+    refreshRole('pc');
+    refreshConflicts();
+  }, 1300);
+}
+
+document.addEventListener('DOMContentLoaded', boot);
+</script>
+</body>
+</html>
