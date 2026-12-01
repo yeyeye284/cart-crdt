@@ -1,127 +1,111 @@
-# CartCRDT · 网络分区下仍可写的分布式购物车
+# CartCRDT
 
-## 1. 架构
+**网络分区下仍可写的分布式购物车。** 三个对等副本，写本地 WAL 立即返回，后台按版本向量做 anti-entropy；商品存在性用 OR-Set（add-wins），数量用 LWW-Register，因此分区期间两端都能写，网络恢复后自动收敛。
 
-3 个对等副本（A/B/C），客户端就近连接；**读本地、写本地 WAL 立即返回**，后台按版本向量做 anti-entropy，把缺失的 op 拉过来；商品存在性用 **OR-Set（add-wins）**，数量用 **LWW-Register（Lamport, replica）**，因此分区期间仍可写（AP），恢复后最终收敛。
+> 纯 Python 标准库实现，无需 `pip install`。配套的白底 Web 面板只保留测试相关控件，可直接观察分区、冲突与收敛全过程。
 
-| 保证    | 实现                        | 说明                          |
-| ----- | ------------------------- | --------------------------- |
-| 分区可写  | 写本地 WAL 即返回               | 不做跨副本 quorum，主动选择 AP        |
-| 最终一致  | CRDT merge 交换/结合/幂等       | 重复、乱序、重放结果一致                |
-| 不丢新加购 | OR-Set add-wins           | 删除只删自己观测到的 add tag          |
-| 数量收敛  | LWW `(lamport, replica)`  | 物理时钟只做展示                    |
-| 请求幂等  | `op_id` + 客户端 `opId`      | 丢响应重试不重复加购                  |
-| 崩溃恢复  | append-only WAL + meta 水位 | 内存丢、WAL 在 → 重放；WAL 丢 → 对端拉取 |
+## 亮点
 
-## 2. 快速开始
+- **分区可写**：写本地 append-only WAL 即返回，不跨副本等 quorum，主动选择 AP。
+- **最终收敛**：CRDT 合并满足交换律、结合律、幂等；重复投递、乱序到达、响应丢失都不影响最终结果。
+- **不丢用户操作**：删除只撕自己观测到的 tag，并发新增或改数量都会生成新 tag，删除撕不掉（add-wins）。
+- **幂等与崩溃恢复**：`op_id` + 客户端 `opId` 防重复；内存丢失靠 WAL 重放，WAL 丢失可向对端拉取。
+- **可观测**：Web 面板、并发冲突日志、`/debug/state` 能看到每一步的 op、版本向量和数量来源。
+- **可复现**：9 个故障实验自动起停集群，另有覆盖式保存对照实验，全部无需 Docker。
 
-要求：Python 3.10+，只用标准库。
+## 快速开始
 
-```bash
-cd cart-crdt
+环境：Python 3.10+，只用标准库。**所有命令都在仓库根目录执行**——不进目录会报 `ModuleNotFoundError: No module named 'scripts'`。
 
-# 终端 1：启动 A/B/C 三个副本（端口 7101–7103）
-python -m scripts.run_cluster
+**最省事（Windows）**：双击根目录的 `start_panel.bat`，它会自动切到正确目录并启动三副本。
 
-# 浏览器打开
-# http://localhost:7101/
-```
-
-另开一个终端，跑“分区—并发编辑—恢复”一键演示：
+或者手动执行：
 
 ```bash
-python -m scripts.demo_partition
+cd cart-crdt                      # 换成你的本地目录名
+
+python -m unittest discover -s tests -v   # 先确认环境：Ran 23 tests ... OK
+
+python -m scripts.run_cluster            # 终端 1：启动 A/B/C（7101–7103）
 ```
 
-验收线：脚本最后打印 `PASS：分区期间可写，恢复后不丢任何一端新增商品`。它会断言：
+浏览器打开 <http://127.0.0.1:7101/>，手机默认连 A、电脑默认连 B。面板上可以加购、改数量、删除、切换副本、注入故障，看三个副本如何变化。按 `Ctrl+C` 停止集群。
 
-- 分区时 A 能加 `bread`，B 能加 `coffee`，互相看不到；
-- A 删除 `milk`、B 并发重新加购 `milk`，恢复后 `milk` 仍然存在（add-wins）；
-- 恢复后三副本商品与数量完全一致。
+端口被占用时换一组：`python -m scripts.run_cluster --base-port 7300`，面板随之变为 `http://127.0.0.1:7301/`。
 
-如果不用 UI，也可以用 CLI 模拟两个客户端：
+## 三分钟体验：分区并发加购
 
-```bash
-# 手机连 A
-python -m scripts.cart --server http://127.0.0.1:7101 add apple --qty 2
+| 步骤  | 操作  | 应看到的现象 |
+| --- | --- | --- |
+| 1 基线 | 手机加 `apple`，等 2 秒 | 两端都有 apple，`VV` 里 `A:1` |
+| 2 断网 | 点「两端断网（A/B 隔离）」 | 两端状态显示已隔离，VV 互不可比 |
+| 3 手机写 | 手机加 `milk` | 手机有、电脑没有 |
+| 4 电脑写 | 电脑加 `bread` | 电脑有、手机没有 |
+| 5 观察 | 看并发冲突日志 | 出现 `VV 并发` 条目 |
+| 6 恢复 | 点「恢复网络」，等 2 秒 | 三端都有 apple + milk + bread |
+| 7 核对 C | 把副本下拉切到 C | C 也一致，证明收敛 |
 
-# 电脑连 B
-python -m scripts.cart --server http://127.0.0.1:7102 add milk --qty 1
+注意：模拟两端同时离线时 **A、B 都要设 `isolated: true`**，只断 A↔B 会经 C 桥接。完整步骤与排查方法见 [docs/运行指南.md](docs/运行指南.md)。
 
-# 看各自本地购物车
-python -m scripts.cart --server http://127.0.0.1:7101 list
-python -m scripts.cart --server http://127.0.0.1:7102 list
-
-# 隔离 A，再分别写
-python -m scripts.cart --server http://127.0.0.1:7101 fault --isolated
-python -m scripts.cart --server http://127.0.0.1:7102 add coffee
-python -m scripts.cart --server http://127.0.0.1:7101 add bread
-
-# 恢复
-python -m scripts.cart --server http://127.0.0.1:7101 fault --json "{\"isolated\": false}"
-```
-
-## 3. 一键跑完 9 个故障 Topic
-
-```bash
-python -m scripts.run_experiments
-# 只跑其中一个：
-python -m scripts.run_experiments --only t3
-```
-
-脚本会自动起停临时集群，按“预测 → 注入故障 → 对照结果 → 解释”输出，并写入：
-
-- [docs/experiments/experiment-log.md](docs/experiments/experiment-log.md)
-- `docs/experiments/experiment-log.json`
-
-Topic 与注入方式对应：
-
-| Topic          | 注入                                      | 代码位置                   |
-| -------------- | --------------------------------------- | ---------------------- |
-| 1 副本突然宕机       | 强制终止 C，期间写 A/B，再重启                      | `exp_t1_crash`         |
-| 2 双向分区 + 重复三次  | `{A}` 与 `{B,C}` 分区，`duplicate_factor=3` | `exp_t2_duplicate`     |
-| 3 延迟 10s 乱序到达  | C 对 A 延迟 13s、对 B 延迟 10s，加抖动             | `exp_t3_delay`         |
-| 4 重启丢失内存       | 保留 WAL 重启 / 删除 WAL 重启                   | `exp_t4_memory`        |
-| 5 迁移一半宕机       | 新节点 D 以 `pull_limit=1` 迁移，中途 kill       | `exp_t5_migration`     |
-| 6 单 key 50% 请求 | 240 个 PATCH，hot 占 120 个，12 并发           | `exp_t6_hotkey`        |
-| 7 两客户端同时 CAS   | 隔离后屏障并发 PATCH，恢复合并                      | `exp_t7_cas`           |
-| 8 时钟倒退 1 分钟    | B `clock_offset_sec=-60`                | `exp_t8_clock`         |
-| 9 写成功但响应丢失     | `drop_responses=1`，同 opId 重试            | `exp_t9_lost_response` |
-
-对照实验“整份覆盖保存 vs CRDT”：
-
-```bash
-python -m scripts.naive_vs_crdt
-```
-
-## 4. 数据模型与合并规则
+## 核心设计
 
 ```
 Cart = Map<sku, Item>
-Item.presence = OR-Set(tag = op_id)     # add-wins
-Item.qty      = LWW-Register            # Timestamp = (lamport, replica)
+Item.presence = OR-Set(tag = op_id)     # 在不在，add-wins
+Item.qty      = LWW-Register            # 几件，Timestamp = (lamport, replica)
 ```
 
-- **OR-Set**：`adds: tag -> sku`，`removed: set<tag>`；合并就是两个集合分别求并集。删除只能删“删除方观测到的 tag”，并发 add 的新 tag 不在其中，所以 add 赢。
-- **LWW**：比较键只有 `(lamport, replica)`；物理时间 `wall_time` 只用于 UI 展示。
-- **版本向量**：`VV[A]` 是已观察到的 A 的最大序号；合并逐分量 max；`VV_A ≤ VV_B` 表示因果覆盖，不可比才是并发。
-- **同步游标**：`sync_vv` 只推进“连续已收到”的前缀；允许 op 乱序应用，缺口会由下一轮 anti-entropy 补拉，重复由 `op_id` 去重。
-- **合并性质**：交换律、结合律、幂等。单元测试对随机排列、重复三份、两两 merge 都做了断言。
+- **OR-Set**：`adds: tag -> sku`，`removed: set<tag>`，合并是两个集合分别求并集。删除只能删“删除方观测到的 tag”，并发 add 的新 tag 不在其中，所以 add 赢。**改数量也会贴一张新 tag**，等于声明“还要这件商品”，因此并发删除撕不掉它。
+- **LWW**：比较键只有 `(lamport, replica)`；物理时间 `wall_time` 只用于 UI 展示，不参与合并。
+- **版本向量**：`VV[A]` 是已观察到的 A 的最大序号；合并逐分量取 max；不可比才算并发。
+- **同步游标**：`sync_vv` 只推进“连续已收到”的前缀；允许 op 乱序应用，缺口由下一轮 anti-entropy 补拉，重复由 `op_id` 去重。
 
-## 5. HTTP API
+| 保证  | 实现  |
+| --- | --- |
+| 分区可写 | 写本地 WAL 即返回，不做 quorum |
+| 最终一致 | CRDT merge 交换 / 结合 / 幂等 |
+| 不丢新加购 | OR-Set add-wins，删除只删观测到的 tag |
+| 数量收敛 | LWW `(lamport, replica)`，物理时钟只做展示 |
+| 请求幂等 | `op_id` + 客户端 `opId`，重试不重复加购 |
+| 崩溃恢复 | WAL + meta 水位：内存丢则重放，WAL 丢则对端拉取 |
 
-| 方法     | 路径                  | 作用                                   |
-| ------ | ------------------- | ------------------------------------ |
-| GET    | `/cart`             | 读本地购物车 + VV + Lamport                |
-| POST   | `/cart/items`       | 加购 `{sku, qty, opId?}`               |
-| PATCH  | `/cart/items/{sku}` | 设数量 `{qty, opId?}`（LWW）              |
-| DELETE | `/cart/items/{sku}` | 观测删除 `{opId?}`                       |
-| POST   | `/sync`             | 副本间 anti-entropy `{from, vv, limit}` |
-| GET    | `/debug/state`      | 内部状态：op 数、WAL、冲突、apply order         |
-| POST   | `/admin/fault`      | 故障注入（见下）                             |
-| POST   | `/admin/reset`      | 清空故障                                 |
-| POST   | `/admin/sync`       | 立即触发一次同步                             |
-| GET    | `/`                 | 双端 Web UI                            |
+## 实验
+
+```bash
+python -m scripts.demo_partition      # 分区并发写 → 恢复 → 收敛，几秒完成
+python -m scripts.run_experiments     # 9 个故障实验，约 40 秒（T3 故意延迟 10–13s）
+python -m scripts.qty_vs_remove       # 改数量 vs 并发删除，输出 PASS：三副本均为 milk ×5
+python -m scripts.naive_vs_crdt       # 整份覆盖保存 vs CRDT 对照
+```
+
+`run_experiments` 会按“预测 → 注入 → 对照 → 解释”输出，并写入 [docs/experiments/experiment-log.md](docs/experiments/experiment-log.md) 与 `experiment-log.json`。
+
+| Topic | 注入方式 |
+| --- | --- |
+| 1 副本突然宕机 | 强制终止 C，期间写 A/B，再重启 |
+| 2 双向分区 + 重复三次 | `{A}` 与 `{B,C}` 分区，`duplicate_factor=3` |
+| 3 延迟乱序到达 | C 对 A 延迟 13s、对 B 延迟 10s，加抖动 |
+| 4 重启丢失内存 | 保留 WAL 重启 / 删除 WAL 重启 |
+| 5 迁移一半宕机 | 新节点 D 以 `pull_limit=1` 迁移，中途 kill |
+| 6 单 key 50% 请求 | 240 个 PATCH，hot 占 120 个，12 并发 |
+| 7 两客户端同时 CAS | 隔离后屏障并发 PATCH，恢复合并 |
+| 8 时钟倒退 1 分钟 | B `clock_offset_sec=-60` |
+| 9 写成功但响应丢失 | `drop_responses=1`，同 `opId` 重试 |
+
+## HTTP API
+
+| 方法  | 路径  | 作用  |
+| --- | --- | --- |
+| GET | `/cart` | 读本地购物车 + VV + Lamport |
+| POST | `/cart/items` | 加购 `{sku, qty, opId?}` |
+| PATCH | `/cart/items/{sku}` | 设数量 `{qty, opId?}`（LWW，并贴新 tag） |
+| DELETE | `/cart/items/{sku}` | 观测删除 `{opId?}` |
+| POST | `/sync` | 副本间 anti-entropy `{from, vv, limit}` |
+| GET | `/debug/state` | 内部状态：op 数、WAL、冲突、apply order |
+| POST | `/admin/fault` | 故障注入（见下） |
+| POST | `/admin/reset` | 清空故障 |
+| POST | `/admin/sync` | 立即触发一次同步 |
+| GET | `/` | Web 测试面板 |
 
 故障字段（`POST /admin/fault`）：
 
@@ -140,82 +124,53 @@ Item.qty      = LWW-Register            # Timestamp = (lamport, replica)
 }
 ```
 
-## 6. Docker Compose（三副本 + Toxiproxy）
+## Docker Compose（可选）
 
 ```bash
 cd deploy
 docker compose up --build
-# UI:              http://localhost:7101
-# Toxiproxy admin: http://localhost:8474
+# 面板:              http://localhost:7101
+# Toxiproxy admin:   http://localhost:8474
 ```
 
-- 每个副本容器内监听 `7000`，宿主机映射 `7101/7102/7103`；
-- 副本之间的 anti-entropy 流量经过 Toxiproxy 的 6 个方向代理；
-- 用 `scripts/fault/toxiproxy_ctl.py` 做 TCP 层断网/延迟/重复：
+副本间流量经过 Toxiproxy 的 6 个方向代理，可用 `python -m scripts.fault.toxiproxy_ctl partition a2b b2a` 等命令做 TCP 层故障。Toxiproxy 官方没有 `duplicate` toxic，消息重复请用应用层 `duplicate_factor`（实验 T2 的做法）。实验默认用 Python 三进程完成，不依赖 Docker。
 
-```bash
-python -m scripts.fault.toxiproxy_ctl list
-python -m scripts.fault.toxiproxy_ctl partition a2b b2a   # 双向分区
-python -m scripts.fault.toxiproxy_ctl heal
-python -m scripts.fault.toxiproxy_ctl latency a2b 10000 1000
-```
-
-Toxiproxy 本身没有 `duplicate` toxic；要做“消息重复三次”，用应用层的
-`POST /admin/fault {"duplicate_factor": 3}`（实验 T2 就是这么做的）。
-
-> 本机未安装 Docker，因此交付时用 Python 三进程完成全部实验；`deploy/` 提供等价容器化编排，容器内同样可以用 `/admin/fault` 做应用层故障注入，不依赖 Toxiproxy。
-
-## 7. 测试
-
-```bash
-python -m unittest discover -s tests -v
-```
-
-覆盖：
-
-- VV 的逐分量 max、交换/结合/幂等、四种比较；
-- OR-Set 的 add-wins、观测删除、重复 add 幂等；
-- LWW 的 Lamport 决胜、同 Lamport 按 replica 决胜；
-- Cart merge 的交换/结合/幂等、随机 op 排列、重复应用；
-- PN-Counter 的并发 +1 不丢（报告中作为 qty 的备选方案讨论）。
-
-## 8. 目录结构
+## 项目结构
 
 ```
 cart-crdt/
 ├── src/
-│   ├── crdt/                 # 纯 CRDT 核心
-│   │   ├── version_vector.py
-│   │   ├── lww.py
-│   │   ├── orset.py
-│   │   ├── cart.py
-│   │   ├── ops.py
-│   │   └── pn_counter.py
-│   └── server/
-│       ├── replica.py        # 状态 + WAL + op log + 同步 + 故障
-│       ├── api.py            # HTTP 路由
-│       ├── storage.py        # WAL / meta
-│       └── __main__.py
-├── web/index.html            # 手机/电脑双端演示 UI
-├── tests/                    # 22 个单元测试
+│   ├── crdt/                 # 纯 CRDT 核心：version_vector / lww / orset / cart / ops / pn_counter
+│   └── server/               # replica（状态+WAL+同步+故障）/ api / storage
+├── web/index.html            # 白底双端测试面板
+├── tests/                    # 23 个单元测试
 ├── scripts/
 │   ├── run_cluster.py        # 本地三副本
-│   ├── demo_partition.py     # 场景一核心演示
-│   ├── run_experiments.py    # 9 个 Topic
+│   ├── demo_partition.py     # 分区并发演示
+│   ├── run_experiments.py    # 9 个故障实验
+│   ├── qty_vs_remove.py      # 改数量 vs 并发删除
 │   ├── naive_vs_crdt.py      # 覆盖式 vs CRDT
 │   ├── cart.py               # CLI 客户端
 │   ├── cluster.py            # 实验夹具
 │   └── fault/toxiproxy_ctl.py
 ├── deploy/                   # Dockerfile + compose + toxiproxy
-├── docs/                     # 报告、PPT、架构图、实验记录
+├── docs/                     # 运行指南、实验记录
+├── start_panel.bat           # Windows 双击启动面板
 └── README.md
 ```
 
-## 9. 设计取舍与局限
+## 设计取舍与局限
 
-- **AP 优先**：写只落本地 WAL 就返回，不保证线性一致；分区期间不同副本可能读到旧值，只承诺最终一致 + 会话内读己之写（同一副本）。
-- **qty 用 LWW**：适合“直接设置数量”；若业务要求“两台设备各 +1 得到 +2”，应改用 PN-Counter（已实现并测试），代价是不能直接设值，且删除后重加需要 epoch。
-- **墓碑不回收**：OR-Set 的 removed tag 会持续增长；生产环境需要基于 VV 的 GC 或周期快照。
-- **客户端幂等只在单副本生效**：`opId` 去重表随 op 复制到其他副本，但客户端在同步到达前换副本重试仍可能产生新 op；生产环境可用全局幂等键或路由粘性。
-- **热点 key**：单副本锁 + WAL fsync 是瓶颈；本场景不做分片，50% 热 key 仍可用，但吞吐受限（实验给出真实数字）。
-- **无强 CAS**：两个客户端同时改同一 SKU 都会成功，最终按 LWW 收敛；需要 CAS 时应引入 quorum/共识，这与“分区可写”冲突。
+- **AP 优先**：写只落本地 WAL 就返回，不保证线性一致；分区期间可能读到旧值，只承诺最终一致 + 同一副本内读己之写。
+- **墓碑不回收**：OR-Set 的 removed tag 持续增长；改数量也贴 tag 会让它增长更快。生产环境需要基于 VV 的 GC 或周期快照。
+- **客户端幂等只在单副本生效**：换副本重试仍可能产生新 op；生产环境可用全局幂等键或路由粘性。
+- **qty 用 LWW**：适合“直接设数量”；若要求“两端各 +1 得到 +2”，需换成已实现的 PN-Counter，代价是不能直接设值、删除后重加需 epoch。
+- **无强 CAS**：两端同时改同一 SKU 都会成功，按 LWW 收敛；要 CAS 就得引入共识，与“分区可写”冲突。
+
+## 文档
+
+- [docs/运行指南.md](docs/运行指南.md) — 环境、启动、前端手动实验、全部命令、常见问题
+- [docs/experiments/experiment-log.md](docs/experiments/experiment-log.md) — 9 个故障实验的预测/实际输出/解释
+
+> 当前仓库只含代码与运行必需文件。课程报告、答辩 PPT 等静态交付物不在本仓库内。
+> 尚未指定开源许可证，公开使用前请在根目录补充 `LICENSE`。
